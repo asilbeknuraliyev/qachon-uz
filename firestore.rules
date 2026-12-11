@@ -1,0 +1,222 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — QACHON.UZ (v2.0)
+// ===============================================================
+//
+// Collection: events
+// Document ID: Auto-generated 20-char Firestore ID (listing denied)
+// Fields:
+//   - chatId: number (required, immutable)
+//   - messageId: number | null (required)
+//   - title: string (required, 1..100 chars)
+//   - month: int (required, 1..12)
+//   - year: int (required, 2024..2100)
+//   - createdBy: string (required, 1..64 chars, immutable)
+//   - createdByName: string (required, 1..80 chars, immutable)
+//   - status: string (required, 'active' | 'confirmed' | 'cancelled')
+//   - confirmedDate: string | null (required, YYYY-MM-DD when set)
+//   - location: string | null (required, 0..160 chars when set)
+//   - locationUrl: string | null (optional, http(s) URL <= 500 chars)
+//   - lastNudgeAt: timestamp | null (optional, rate-limit marker)
+//   - createdAt: timestamp (required, immutable)
+//
+// Subcollection: events/{eventId}/participants
+// Subcollection: events/{eventId}/busyDates
+// Subcollection: events/{eventId}/venues
+//   - name: string (required, 1..100 chars)
+//   - mapUrl: string | null (required, http(s) URL <= 500 chars when set)
+//   - suggestedBy: string (required, 1..64 chars, immutable)
+//   - suggestedByName: string (required, 1..80 chars, immutable)
+//   - voterIds: list<string> (required, max 200 items)
+//   - createdAt: timestamp (required, immutable)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // -------------------------------------------------------------
+    // Helper Functions
+    // -------------------------------------------------------------
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidIsoDate(val) {
+      return val is string && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isNullableString(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function isNullableHttpUrl(val, maxLen) {
+      return val == null || (
+        val is string &&
+        val.size() >= 8 &&
+        val.size() <= maxLen &&
+        (val.matches('^https://.*') || val.matches('^http://.*'))
+      );
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function eventExists(eventId) {
+      return exists(/databases/$(database)/documents/events/$(eventId));
+    }
+
+    // -------------------------------------------------------------
+    // Domain Validators
+    // -------------------------------------------------------------
+    function isValidEvent(data) {
+      let required = [
+        'chatId',
+        'messageId',
+        'title',
+        'month',
+        'year',
+        'createdBy',
+        'createdByName',
+        'status',
+        'confirmedDate',
+        'location',
+        'createdAt'
+      ];
+      let allowed = [
+        'chatId',
+        'messageId',
+        'title',
+        'month',
+        'year',
+        'createdBy',
+        'createdByName',
+        'status',
+        'confirmedDate',
+        'location',
+        'locationUrl',
+        'lastNudgeAt',
+        'createdAt'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(required) &&
+        data.chatId is number &&
+        (data.messageId == null || data.messageId is number) &&
+        isNonEmptyString(data.title, 100) &&
+        data.month is int && data.month >= 1 && data.month <= 12 &&
+        data.year is int && data.year >= 2024 && data.year <= 2100 &&
+        isNonEmptyString(data.createdBy, 64) &&
+        isNonEmptyString(data.createdByName, 80) &&
+        data.status in ['active', 'confirmed', 'cancelled'] &&
+        (data.confirmedDate == null || isValidIsoDate(data.confirmedDate)) &&
+        isNullableString(data.location, 160) &&
+        (!('locationUrl' in data) || isNullableHttpUrl(data.locationUrl, 500)) &&
+        (!('lastNudgeAt' in data) || data.lastNudgeAt == null || data.lastNudgeAt is timestamp) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidEventStatusTransition() {
+      let prev = resource.data.status;
+      let next = request.resource.data.status;
+      return (prev == 'active' && next in ['active', 'confirmed', 'cancelled']) ||
+             (prev == 'confirmed' && next in ['active', 'confirmed']) ||
+             (prev == 'cancelled' && next == 'cancelled');
+    }
+
+    function isValidParticipant(data, participantId) {
+      let allowed = ['fullName', 'username', 'isProxy', 'updatedAt'];
+      return participantId.size() >= 1 && participantId.size() <= 64 &&
+        hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(allowed) &&
+        isNonEmptyString(data.fullName, 80) &&
+        isNullableString(data.username, 64) &&
+        data.isProxy is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBusyDate(data, busyId) {
+      let allowed = ['participantId', 'date', 'reason'];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(allowed) &&
+        isNonEmptyString(data.participantId, 64) &&
+        isValidIsoDate(data.date) &&
+        isNullableString(data.reason, 120) &&
+        busyId == (data.participantId + '_' + data.date);
+    }
+
+    function isValidVenue(data) {
+      let allowed = ['name', 'mapUrl', 'suggestedBy', 'suggestedByName', 'voterIds', 'createdAt'];
+      return hasOnlyAllowedFields(allowed) &&
+        hasRequiredFields(allowed) &&
+        isNonEmptyString(data.name, 100) &&
+        isNullableHttpUrl(data.mapUrl, 500) &&
+        isNonEmptyString(data.suggestedBy, 64) &&
+        isNonEmptyString(data.suggestedByName, 80) &&
+        data.voterIds is list &&
+        data.voterIds.size() <= 200 &&
+        data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------
+    match /events/{eventId} {
+      allow get: if eventId.size() >= 8 && eventId.size() <= 64;
+      allow list: if false;
+
+      allow create: if isValidEvent(request.resource.data) &&
+        request.resource.data.status == 'active' &&
+        request.resource.data.confirmedDate == null;
+
+      allow update: if isValidEvent(request.resource.data) &&
+        areImmutableFieldsUnchanged(['chatId', 'createdBy', 'createdByName', 'createdAt']) &&
+        isValidEventStatusTransition();
+
+      allow delete: if false;
+
+      match /participants/{participantId} {
+        allow read: if eventExists(eventId);
+        allow create: if eventExists(eventId) &&
+          isValidParticipant(request.resource.data, participantId);
+        allow update: if eventExists(eventId) &&
+          isValidParticipant(request.resource.data, participantId) &&
+          areImmutableFieldsUnchanged(['isProxy']);
+        allow delete: if false;
+      }
+
+      match /busyDates/{busyId} {
+        allow read: if eventExists(eventId);
+        allow create: if eventExists(eventId) &&
+          isValidBusyDate(request.resource.data, busyId);
+        allow update: if eventExists(eventId) &&
+          isValidBusyDate(request.resource.data, busyId) &&
+          areImmutableFieldsUnchanged(['participantId', 'date']);
+        allow delete: if eventExists(eventId);
+      }
+
+      match /venues/{venueId} {
+        allow read: if eventExists(eventId);
+        allow create: if eventExists(eventId) &&
+          isValidVenue(request.resource.data);
+        allow update: if eventExists(eventId) &&
+          isValidVenue(request.resource.data) &&
+          areImmutableFieldsUnchanged(['name', 'mapUrl', 'suggestedBy', 'suggestedByName', 'createdAt']);
+        allow delete: if false;
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
