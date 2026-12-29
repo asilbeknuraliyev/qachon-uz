@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { collection, getDocs, query, orderBy } from "firebase/firestore";
-import { getFirestoreDb } from "@/lib/client";
+import { getFirestoreDb } from "@/lib/firebase/client";
 
 const ADMIN_ID = "185791049";
 

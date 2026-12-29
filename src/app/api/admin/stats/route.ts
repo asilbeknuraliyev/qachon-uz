@@ -6,7 +6,7 @@ import {
   where,
   getCountFromServer,
 } from "firebase/firestore";
-import { getFirestoreDb } from "@/lib/client";
+import { getFirestoreDb } from "@/lib/firebase/client";
 
 const ADMIN_ID = "185791049";
 
